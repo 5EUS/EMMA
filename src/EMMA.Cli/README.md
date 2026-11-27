@@ -19,6 +19,7 @@ Run `emma --help` for the full list. In short:
 | `emma plugin run <dir\|zip> <op> ... [--settings <file>]` | Try a plugin in a throwaway host, with the same checks the real one applies, optionally with values for its settings |
 | `emma downloads list` / `add <ref> --role <role> [--hint <q>]` | The download queue, and queueing a node (everything beneath it) |
 | `emma downloads pause` / `resume` / `retry` / `cancel` / `delete <id>` | Control one download |
+| `emma torrent status` / `set <url> [--user <name>] [--path-from <dir> --path-to <dir>]` / `set-secret <password\|token>` / `disconnect` | The torrent backend login (secrets are read from standard input and never shown) |
 | `emma downloads clear <state>...` / `retry-failed` / `parallel [<n>]` | Bulk operations and how many run at once |
 | `emma downloads run` | Work through the queue now and exit (an app or the HTTP API does this on its own) |
 

@@ -119,6 +119,9 @@ Requests are JSON objects; an empty request means `{}`. `ref` is a node referenc
 | `downloads.retry_failed` | none | `{count}`: queues every failed download again |
 | `downloads.settings_get` | none | `{parallel}`: how many downloads run at once (default 2) |
 | `downloads.settings_set` | `parallel` (1 to 8) | `{parallel}`; applied before the executor starts the next download |
+| `torrents.status` | none | `{connected}`: whether a torrent backend is connected. When it is not, opening a torrent fails with `unsupported`, so a client hides the torrent actions |
+| `torrents.credentials_get` | none | `{configured, base_url, username, password_set, token_set, path_from, path_to}`. Secrets are never returned, only whether they are set |
+| `torrents.credentials_set` | `base_url` (absent disconnects and forgets the login), `username`, `password`, `token` (absent keeps the stored secret, empty removes it), `path_from` and `path_to` (both or neither: how this machine sees the folder the backend reports) | the same as `torrents.credentials_get`, after the change |
 | `app_settings.get` | `scope` | `{scope, values}`: the small text choices the app remembered under a scope, such as `series:<ref>` |
 | `app_settings.set` | `scope`, `changes` (`[{key, value}]`; no `value` forgets the key) | the same as `app_settings.get`, after the change. All or none is applied. Keys are 1 to 64 of `a-z 0-9 . _ -`, values at most 4096 characters, a scope holds at most 100 keys, and scopes starting with `emma.` belong to the host and are refused |
 

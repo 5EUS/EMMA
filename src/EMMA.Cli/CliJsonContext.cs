@@ -24,6 +24,7 @@ namespace EMMA.Cli;
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(PlaybackPlanResponse))]
 [JsonSerializable(typeof(StreamOpenResponse))]
+[JsonSerializable(typeof(TorrentCredentialsResponse))]
 internal sealed partial class CliJsonContext : JsonSerializerContext
 {
 }

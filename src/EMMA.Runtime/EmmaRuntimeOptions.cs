@@ -1,6 +1,7 @@
 using EMMA.Application.Pipelines;
 using EMMA.Application.Ports;
 using EMMA.Application.Streaming;
+using EMMA.Application.Torrents;
 using EMMA.Infrastructure.Cache;
 using EMMA.PluginHost.Runtime;
 using EMMA.PluginHost.Signing;
@@ -55,4 +56,10 @@ public sealed record EmmaRuntimeOptions(string DataDirectory)
 
     /// <summary>Gets a replacement for the HTTP asset fetcher, for tests.</summary>
     public IAssetFetcherPort? FetcherOverride { get; init; }
+
+    /// <summary>Gets a replacement for the torrent backend, for tests. When set, the stored login is not used to connect.</summary>
+    public ITorrentBackendPort? TorrentBackendOverride { get; init; }
+
+    /// <summary>Gets the limits for working with the torrent backend.</summary>
+    public TorrentOptions? Torrents { get; init; }
 }

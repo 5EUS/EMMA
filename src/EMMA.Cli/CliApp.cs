@@ -39,6 +39,11 @@ Usage:
   emma downloads retry-failed               Queue every failed download again
   emma downloads parallel [<n>]             Show or set how many downloads run at once (1 to 8)
   emma downloads run                        Work through the queue now, then exit (an app or server does this itself)
+  emma torrent status                       Show the torrent backend (qBittorrent) and whether its secrets are set
+  emma torrent set <url> [--user <name>] [--path-from <dir> --path-to <dir>]
+                                            Point EMMA at the backend; the folder mapping is for a backend that sees the disk under another path
+  emma torrent set-secret <password|token>  Store the backend password or token (first line of standard input)
+  emma torrent disconnect                   Forget the backend and its login
 
 Options:
   --data-dir <dir>   Where EMMA keeps its state (default: the same place the HTTP API uses)
@@ -117,6 +122,10 @@ library after it calls plugins.reload.";
         ["downloads", "parallel"] => DownloadCommands.ParallelAsync(context, null),
         ["downloads", "parallel", var count] => DownloadCommands.ParallelAsync(context, count),
         ["downloads", "run"] => DownloadCommands.RunAsync(context),
+        ["torrent", "status"] => TorrentCommands.StatusAsync(context),
+        ["torrent", "set", var address] => TorrentCommands.SetAsync(context, address),
+        ["torrent", "set-secret", var field] => TorrentCommands.SetSecretAsync(context, field),
+        ["torrent", "disconnect"] => TorrentCommands.DisconnectAsync(context),
         _ => context.MisuseAsync($"Unknown command '{string.Join(' ', words)}'."),
     };
 }

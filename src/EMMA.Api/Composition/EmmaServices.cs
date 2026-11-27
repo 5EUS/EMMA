@@ -40,6 +40,7 @@ internal static class EmmaServices
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Refresh);
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Progress);
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().AppSettings);
+        services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Torrents);
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Downloads);
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Policies);
         services.AddSingleton(provider => provider.GetRequiredService<EmmaRuntime>().Verifier);

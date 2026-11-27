@@ -6,7 +6,7 @@ namespace EMMA.Application.Streaming;
 /// Reads an asset only the plugin can read, piece by piece as the player consumes it, so a large file never has to fit in
 /// memory. The first piece is read by the caller (it tells the total and surfaces an error before any header is sent).
 /// </summary>
-internal sealed class ProxiedStream : Stream
+internal sealed class ProxiedStream : ForwardReadStream
 {
     private readonly Func<ByteRange, CancellationToken, Task<Outcome<Chunk>>> read;
     private readonly int chunkBytes;
@@ -32,33 +32,6 @@ internal sealed class ProxiedStream : Stream
     }
 
     /// <inheritdoc/>
-    public override bool CanRead => true;
-
-    /// <inheritdoc/>
-    public override bool CanSeek => false;
-
-    /// <inheritdoc/>
-    public override bool CanWrite => false;
-
-    /// <inheritdoc/>
-    public override long Length => throw new NotSupportedException();
-
-    /// <inheritdoc/>
-    public override long Position
-    {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
-    }
-
-    /// <inheritdoc/>
-    public override void Flush()
-    {
-    }
-
-    /// <inheritdoc/>
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    /// <inheritdoc/>
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (this.current.IsEmpty && !this.finished)
@@ -72,15 +45,6 @@ internal sealed class ProxiedStream : Stream
         this.position += count;
         return count;
     }
-
-    /// <inheritdoc/>
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    /// <inheritdoc/>
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    /// <inheritdoc/>
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     private async Task FillAsync(CancellationToken cancellationToken)
     {

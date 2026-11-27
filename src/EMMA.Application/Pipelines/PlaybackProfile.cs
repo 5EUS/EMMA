@@ -29,6 +29,7 @@ internal static class PlaybackProfile
         [PlaybackVocabulary.DurationMs] = PropValueKind.WholeNumber,
         [PlaybackVocabulary.StartMs] = PropValueKind.WholeNumber,
         [PlaybackVocabulary.EndMs] = PropValueKind.WholeNumber,
+        [PlaybackVocabulary.TorrentMagnet] = PropValueKind.Url,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Checks the well-known props of an asset.</summary>

@@ -61,6 +61,7 @@ internal static class ApiHost
         ProgressEndpoints.Map(v1);
         LibraryEndpoints.Map(v1);
         AppSettingsEndpoints.Map(v1);
+        TorrentEndpoints.Map(v1);
         DownloadEndpoints.Map(v1);
         return app;
     }

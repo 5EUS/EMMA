@@ -58,6 +58,19 @@ public static class PlaybackVocabulary
     /// <summary>Integer: where a chapter ends, in milliseconds.</summary>
     public const string EndMs = "emma.end-ms";
 
+    /// <summary>
+    /// The role of an asset that is a torrent: a <c>.torrent</c> file, or a magnet link in <see cref="TorrentMagnet"/>.
+    /// This is a convention, not a contract interface; a formal optional WIT interface is planned (see the torrents
+    /// entry of the stream proxy section in <c>docs/architecture/contract.md</c>).
+    /// </summary>
+    public const string TorrentRole = "torrent";
+
+    /// <summary>The media type of a <c>.torrent</c> file.</summary>
+    public const string TorrentMime = "application/x-bittorrent";
+
+    /// <summary>Url: a magnet link, on an asset of the <see cref="TorrentRole"/> that has no file.</summary>
+    public const string TorrentMagnet = "emma.torrent.magnet";
+
     /// <summary>The value of <see cref="DrmScheme"/> that means the media is not protected.</summary>
     public const string NoDrm = "none";
 }

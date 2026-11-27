@@ -67,6 +67,9 @@ internal static class Dispatcher
             ["downloads.retry_failed"] = DownloadOperations.RetryFailedAsync,
             ["downloads.settings_get"] = DownloadOperations.SettingsGetAsync,
             ["downloads.settings_set"] = DownloadOperations.SettingsSetAsync,
+            ["torrents.status"] = TorrentOperations.StatusAsync,
+            ["torrents.credentials_get"] = TorrentOperations.CredentialsGetAsync,
+            ["torrents.credentials_set"] = TorrentOperations.CredentialsSetAsync,
             ["app_settings.get"] = AppSettingsOperations.GetAsync,
             ["app_settings.set"] = AppSettingsOperations.SetAsync,
         }.ToFrozenDictionary(StringComparer.Ordinal);

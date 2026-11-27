@@ -1,11 +1,13 @@
 using EMMA.Application.Pipelines;
 using EMMA.Application.Ports;
 using EMMA.Application.Streaming;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 using EMMA.Infrastructure.Cache;
 using EMMA.Infrastructure.Downloads;
 using EMMA.Infrastructure.Http;
 using EMMA.Infrastructure.Secrets;
+using EMMA.Infrastructure.Torrents;
 using EMMA.PluginHost.Install;
 using EMMA.PluginHost.Policy;
 using EMMA.PluginHost.Runtime;
@@ -33,6 +35,7 @@ public sealed partial class EmmaRuntime : IAsyncDisposable
     private readonly LazyWasmTransport? transport;
     private readonly WasmPluginGateway? wasmGateway;
     private readonly LoopbackStreamServer loopback;
+    private TorrentBackendSelector? torrentBackend;
 
     /// <summary>Initializes a new instance of the <see cref="EmmaRuntime"/> class.</summary>
     /// <param name="options">The host's choices.</param>
@@ -91,14 +94,17 @@ public sealed partial class EmmaRuntime : IAsyncDisposable
         this.Refresh = new RefreshPipeline(this.Library, this.Nodes, this.Catalog, this.cache, this.resolutions);
         this.downloadFiles = new DownloadFileStore(Path.Combine(data, "downloads"));
         this.Downloads = new DownloadPipeline(new SqliteDownloadStore(storageOptions), this.downloadFiles, this.Catalog, this.Assets, this.Nodes, appSettings, this.Time);
-        this.Playback = new PlaybackPipeline(this.Catalog, this.Assets, this.Nodes);
-        (this.Streams, this.loopback) = CreateStreams(this, fetcher, executor, options.StreamProxy ?? StreamProxyOptions.Default);
+        (this.Torrents, this.Streams, this.loopback) = CreateStreams(this, options, storageOptions, fetcher, executor);
+        this.Playback = new PlaybackPipeline(this.Catalog, this.Assets, this.Nodes, this.Torrents);
         this.AppSettings = new AppSettingsPipeline(appSettings, this.Time);
         this.PluginSettings = new PluginSettingsPipeline(this.Gateway, settings);
     }
 
     /// <summary>Gets the time source.</summary>
     public TimeProvider Time { get; }
+
+    /// <summary>Gets torrents: handing them to the connected backend and serving their files while they download.</summary>
+    public TorrentPipeline Torrents { get; }
 
     /// <summary>Gets which plugin signatures are accepted.</summary>
     public TrustPolicy Trust { get; }
@@ -315,13 +321,43 @@ public sealed partial class EmmaRuntime : IAsyncDisposable
 
         this.transport?.Dispose();
         this.http?.Dispose();
+        this.torrentBackend?.Dispose();
         this.secretBox.Dispose();
     }
 
-    private static (StreamProxy Proxy, LoopbackStreamServer Server) CreateStreams(EmmaRuntime runtime, IAssetFetcherPort fetcher, PluginCallExecutor executor, StreamProxyOptions options)
+    private static Func<TorrentCredentials, ITorrentBackendPort> CreateQBittorrent(TimeProvider time) => credentials =>
     {
-        StreamProxy proxy = new(runtime.Assets, runtime.Policies, fetcher, runtime.cache, runtime.Downloads, executor, options, runtime.Time);
-        return (proxy, new LoopbackStreamServer(proxy));
+        // The backend owns the client and the selector owns the backend; the analyzer cannot see the hand-over.
+#pragma warning disable CA2000, IDISP001, IDISP004, IDISP005
+        HttpClient client = new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = credentials.BaseUrl, Timeout = TimeSpan.FromSeconds(30) };
+        return new QBittorrentBackend(credentials, client, time);
+#pragma warning restore CA2000, IDISP001, IDISP004, IDISP005
+    };
+
+    private static TorrentPipeline CreateTorrents(EmmaRuntime runtime, EmmaRuntimeOptions options, StorageOptions storageOptions, IAssetFetcherPort fetcher)
+    {
+        SqliteTorrentCredentials store = new(storageOptions, runtime.secretBox);
+        TorrentBackendSelector selector = new(store, CreateQBittorrent(runtime.Time));
+        runtime.torrentBackend = selector;
+        return new TorrentPipeline(
+            options.TorrentBackendOverride ?? selector,
+            selector,
+            fetcher,
+            runtime.Policies,
+            options.Torrents ?? TorrentOptions.Default,
+            runtime.Time);
+    }
+
+    private static (TorrentPipeline Torrents, StreamProxy Proxy, LoopbackStreamServer Server) CreateStreams(
+        EmmaRuntime runtime,
+        EmmaRuntimeOptions options,
+        StorageOptions storageOptions,
+        IAssetFetcherPort fetcher,
+        PluginCallExecutor executor)
+    {
+        TorrentPipeline torrents = CreateTorrents(runtime, options, storageOptions, fetcher);
+        StreamProxy proxy = new(runtime.Assets, runtime.Policies, fetcher, runtime.cache, runtime.Downloads, torrents, executor, options.StreamProxy ?? StreamProxyOptions.Default, runtime.Time);
+        return (torrents, proxy, new LoopbackStreamServer(proxy));
     }
 
     private static (IAssetFetcherPort Fetcher, HttpClient? Http) CreateFetcher(IAssetFetcherPort? custom, TimeProvider time)

@@ -166,6 +166,13 @@ CREATE TABLE plugin_settings (
     PRIMARY KEY (plugin_id, setting_key, position)
 ) STRICT, WITHOUT ROWID;
 
+-- The login for the torrent backend: one row per field. Secret fields hold the ciphertext made by the secret box.
+CREATE TABLE torrent_credentials (
+    field  TEXT    NOT NULL PRIMARY KEY,
+    value  TEXT    NOT NULL,
+    secret INTEGER NOT NULL CHECK (secret IN (0, 1))
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE trusted_delegation_versions (
     repository_id TEXT    NOT NULL PRIMARY KEY,
     version       INTEGER NOT NULL CHECK (version >= 0),

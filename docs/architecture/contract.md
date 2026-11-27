@@ -453,6 +453,7 @@ The hint of a resolve (`emma.quality`) is sent for the node's own media only. A 
 | `emma.drm.license-url` | url | `http` or `https` |
 | `emma.duration-ms` | integer | not negative |
 | `emma.start-ms`, `emma.end-ms` | integer | a chapter's start (required for a marker) and end (optional, not before the start) |
+| `emma.torrent.magnet` | url | a magnet link, on an asset of the `torrent` role that carries no `.torrent` |
 
 A well-known key with a value of another type, or an impossible value, is a contract violation like any other: the
 asset is rejected as `internal` and logged against the plugin, on every path that resolves (`assets.list`, a download,
@@ -491,6 +492,23 @@ asks the host for its parts (`GET /v1/stream/{session}/{part}` over HTTP, a loop
   relative (templates, `SegmentList`) is fetched from where the manifest's own directory (or its stated base) is,
   query string included; an absolute `BaseURL` further down is swapped the same way. The XML is read with DTDs refused.
   A `SegmentTemplate` whose `media` is itself an absolute address is not rewritten.
+- **Torrents.** A plugin that has a torrent resolves an asset of the role `torrent` (media type
+  `application/x-bittorrent`): a `.torrent` as `inline` or `remote` (fetched under the plugin's network permissions,
+  at most 1 MiB), or a magnet link in `emma.torrent.magnet`. Nothing in the contract changes. When a torrent backend is
+  connected (`TorrentPipeline`, `ITorrentBackendPort`; qBittorrent is the first), opening the asset hands the torrent to
+  it, waits for a magnet's file list, picks the largest file, asks the backend to fetch it first and in order
+  (sequential, first and last piece first, other files skipped), and serves it as a part-0 file. Reads come from the file
+  on the host's disk while the backend is still writing it: a read waits until the pieces under it have arrived and
+  never serves the zeros of a pre-allocated file, and one that would wait longer than 30 seconds fails so the player can
+  seek elsewhere. The size is the final size, so players seek freely inside what has been downloaded. With no backend
+  connected, opening fails with `unsupported`, which is how a client learns to hide the action (`torrents.status`
+  says it up front). The backend must run on the same machine or share its disk (a folder mapping covers a different
+  mount point); it does not serve bytes over its web API. The login is kept encrypted in the data directory's database
+  and never leaves the host: a client can set it and see whether each secret is set, nothing more.
+  TODO(rewrite): the handoff is a role and a prop convention, which keeps the contract unchanged for now. A formal
+  optional WIT interface for torrenting (like `search-assist`) is the right home once the shape settles: it would let a
+  plugin name the file to play instead of the host taking the largest, declare the capability instead of relying on a
+  kind's roles, and report per-file progress. It is a contract change, so keep the vendored WIT copies in step.
 - **Direct files** are passed through with byte ranges and not cached. A plugin-served file is read through `read` in
   1 MiB pieces as the player consumes it.
 - **Segments** (whole pieces up to 32 MiB) are fetched once and kept in the asset cache, so a seek back or a second

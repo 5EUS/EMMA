@@ -34,7 +34,7 @@ public sealed partial class StreamProxy
         Outcome<StreamResponse> served = await this.ServeOnceAsync(session, target, range, cancellationToken).ConfigureAwait(false);
         if (!served.IsSuccess
             && part == 0
-            && target.Delivery is not InlineDelivery
+            && target.Delivery is not InlineDelivery and not TorrentDelivery
             && served.Error.Code is ErrorCode.NotFound or ErrorCode.Unauthorized
             && await this.RefreshRootAsync(session, target, cancellationToken).ConfigureAwait(false) is { } fresh)
         {
@@ -49,6 +49,7 @@ public sealed partial class StreamProxy
         InlineDelivery inline => Task.FromResult(Outcome.Success(Slice(target.Mime, inline.Payload, range))),
         ProxiedDelivery proxied => this.ServeProxiedAsync(session, target, proxied, range, cancellationToken),
         RemoteDelivery remote => this.ServeRemoteAsync(session, target, remote, range, cancellationToken),
+        TorrentDelivery torrent => this.ServeTorrentAsync(target, torrent, range, cancellationToken),
         _ => Task.FromResult(Outcome.Failure<StreamResponse>(ErrorCode.Internal, "Unknown asset delivery.")),
     };
 
@@ -132,6 +133,23 @@ public sealed partial class StreamProxy
 
     private Task<Outcome<RemoteResponse>> OpenAsync(RemoteDelivery remote, CapabilityPolicy policy, ByteRange? range, CancellationToken cancellationToken) =>
         executor.ExecuteAsync(token => fetcher.OpenAsync(remote, policy, range, token), cancellationToken);
+
+    private async Task<Outcome<StreamResponse>> ServeTorrentAsync(StreamTarget target, TorrentDelivery torrent, ByteRange? range, CancellationToken cancellationToken)
+    {
+        var opened = await torrents.OpenReadAsync(torrent, range, cancellationToken).ConfigureAwait(false);
+        if (!opened.IsSuccess)
+        {
+            return Outcome.Failure<StreamResponse>(opened.Error);
+        }
+
+        long? rangeStart = null;
+        if (range is not null)
+        {
+            rangeStart = opened.Value.Start;
+        }
+
+        return Outcome.Success(new StreamResponse(target.Mime, opened.Value.Body, opened.Value.Length, rangeStart, torrent.Size, acceptsRanges: true));
+    }
 
     private async Task<Outcome<StreamResponse>> ServeProxiedAsync(StreamSession session, StreamTarget target, ProxiedDelivery proxied, ByteRange? range, CancellationToken cancellationToken)
     {

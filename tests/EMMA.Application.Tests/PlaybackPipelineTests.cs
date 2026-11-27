@@ -1,4 +1,5 @@
 using EMMA.Application.Pipelines;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 using EMMA.Infrastructure.Cache;
 using EMMA.Infrastructure.InMemory;
@@ -16,6 +17,7 @@ public sealed class PlaybackPipelineTests
     private readonly FakeTimeProvider time = new();
     private readonly FakePluginGateway gateway = new();
     private readonly InMemoryNodeStore nodes = new();
+    private readonly FakeTorrentBackend torrent = new();
     private readonly PlaybackPipeline playback;
 
     /// <summary>Initializes a new instance of the <see cref="PlaybackPipelineTests"/> class.</summary>
@@ -32,13 +34,15 @@ public sealed class PlaybackPipelineTests
             executor,
             new AssetPipelineOptions(1024),
             this.time);
-        this.playback = new PlaybackPipeline(new CatalogPipeline(this.gateway, this.nodes, new InMemoryNodeListingStore(), executor, new FakeTimeProvider()), assets, this.nodes);
+        this.playback = new PlaybackPipeline(new CatalogPipeline(this.gateway, this.nodes, new InMemoryNodeListingStore(), executor, new FakeTimeProvider()), assets, this.nodes, new TorrentPipeline(this.torrent, new FakeTorrentCredentials(), new FakeAssetFetcher(this.time), new FakePolicies(), TorrentOptions.Default, this.time));
         this.gateway.OnDescribe = _ => Outcome.Success(new PluginInfo(
             [
                 TestData.Kind("show", ["episode"]),
                 TestData.Kind("episode", roles: ["stream", "subtitle", "audio", "chapters"]),
                 TestData.Kind("track", roles: ["audio", "chapters"]),
                 TestData.Kind("picture", roles: ["image"]),
+                TestData.Kind("release", roles: ["torrent"]),
+                TestData.Kind("film", roles: ["stream", "torrent"]),
             ],
             [],
             [],
@@ -231,6 +235,39 @@ public sealed class PlaybackPipelineTests
         Assert.Empty(backwards.Value.Chapters);
         Assert.False(PlaybackProfile.Chapters(TestData.Plugin, [Remote("text/plain")]).IsSuccess);
         Assert.Equal("Chapter 1", PlaybackProfile.Chapters(TestData.Plugin, [Remote("text/plain", Whole("emma.start-ms", 0))]).Value.Single().Title);
+    }
+
+    /// <summary>With a backend connected a torrent is offered as a source beside the direct ones, and a kind that is only a torrent plays through it.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task TorrentsAreOfferedWhenABackendIsConnected()
+    {
+        await this.SeedAsync("f1", "film").ConfigureAwait(true);
+        await this.SeedAsync("r1", "release").ConfigureAwait(true);
+        this.Resolves(("stream", [Remote("video/mp4")]), ("torrent", [Remote(PlaybackVocabulary.TorrentMime)]));
+
+        PlaybackPlan film = (await this.playback.PlanAsync(TestData.Ref("f1"), null, Ct).ConfigureAwait(true)).Value;
+        PlaybackPlan release = (await this.playback.PlanAsync(TestData.Ref("r1"), null, Ct).ConfigureAwait(true)).Value;
+
+        Assert.Equal(["stream", "torrent"], film.Sources.Select(source => source.Role.Value));
+        Assert.Equal("torrent", release.Primary.Value);
+    }
+
+    /// <summary>With no backend the torrent is left out of the plan, and a kind that is only a torrent cannot be played.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task TorrentsAreLeftOutWithoutABackend()
+    {
+        this.torrent.Connected = false;
+        await this.SeedAsync("f1", "film").ConfigureAwait(true);
+        await this.SeedAsync("r1", "release").ConfigureAwait(true);
+        this.Resolves(("stream", [Remote("video/mp4")]), ("torrent", [Remote(PlaybackVocabulary.TorrentMime)]));
+
+        PlaybackPlan film = (await this.playback.PlanAsync(TestData.Ref("f1"), null, Ct).ConfigureAwait(true)).Value;
+        Outcome<PlaybackPlan> release = await this.playback.PlanAsync(TestData.Ref("r1"), null, Ct).ConfigureAwait(true);
+
+        Assert.Equal(["stream"], film.Sources.Select(source => source.Role.Value));
+        Assert.Equal(ErrorCode.Unsupported, release.Error?.Code);
     }
 
     private static Prop Text(string key, string value) => new(key, PropValue.FromText(value));

@@ -4,6 +4,7 @@ using System.Text;
 
 using EMMA.Application.Pipelines;
 using EMMA.Application.Ports;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 
 namespace EMMA.Application.Streaming;
@@ -20,6 +21,7 @@ namespace EMMA.Application.Streaming;
 /// <param name="fetcher">Fetches remote bytes.</param>
 /// <param name="cache">Holds segments and playlists.</param>
 /// <param name="downloads">Serves a stored download before the plugin is asked.</param>
+/// <param name="torrents">Hands torrents to the backend and serves their files while they download.</param>
 /// <param name="executor">Runs upstream calls with retries and timeouts.</param>
 /// <param name="options">Limits.</param>
 /// <param name="time">The time source.</param>
@@ -29,11 +31,15 @@ public sealed partial class StreamProxy(
     IAssetFetcherPort fetcher,
     IAssetCachePort cache,
     DownloadPipeline downloads,
+    TorrentPipeline torrents,
     PluginCallExecutor executor,
     StreamProxyOptions options,
     TimeProvider time)
 {
     private const string SegmentMime = "application/octet-stream";
+
+    // The torrent says nothing about a file's type and the core does not guess from names; players sniff the content.
+    private const string TorrentFileMime = "application/octet-stream";
     private const char Slash = '/';
 
     private static readonly string[] CredentialHeaders = ["Authorization", "Cookie", "Proxy-Authorization"];
@@ -69,7 +75,22 @@ public sealed partial class StreamProxy(
                 return Outcome.Failure<StreamLink>(ErrorCode.NotFound, "The node has no asset at that index.");
             }
 
-            root = TargetOf(resolved.Value[index]);
+            Asset chosen = resolved.Value[index];
+            if (IsTorrent(role, chosen))
+            {
+                // A torrent is not played from where it lives: the backend downloads it and the file is read as it grows.
+                Outcome<TorrentDelivery> prepared = await torrents.PrepareStreamAsync(node.Plugin, chosen, cancellationToken).ConfigureAwait(false);
+                if (!prepared.IsSuccess)
+                {
+                    return Outcome.Failure<StreamLink>(prepared.Error);
+                }
+
+                root = new StreamTarget(StreamPartKind.File, prepared.Value, TorrentFileMime);
+            }
+            else
+            {
+                root = TargetOf(chosen);
+            }
         }
 
         string id = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
@@ -125,6 +146,10 @@ public sealed partial class StreamProxy(
             ? await this.ServeManifestAsync(session, part, target, $"{request.PathBase}{segments[0]}{Slash}", cancellationToken).ConfigureAwait(false)
             : await this.ServeMediaAsync(session, part, target, request.Range, cancellationToken).ConfigureAwait(false);
     }
+
+    private static bool IsTorrent(AssetRole role, Asset asset) =>
+        string.Equals(role.Value, PlaybackVocabulary.TorrentRole, StringComparison.Ordinal)
+        || string.Equals(asset.Mime, PlaybackVocabulary.TorrentMime, StringComparison.OrdinalIgnoreCase);
 
     private static StreamTarget TargetOf(Asset asset) => new(
         IsManifest(asset) ? StreamPartKind.Manifest : StreamPartKind.File,

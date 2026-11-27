@@ -4,6 +4,7 @@ using System.Text;
 
 using EMMA.Application.Pipelines;
 using EMMA.Application.Streaming;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 using EMMA.Infrastructure.Cache;
 using EMMA.Infrastructure.InMemory;
@@ -20,10 +21,12 @@ public sealed class StreamProxyTests : IAsyncDisposable
 {
     private static readonly AssetRole Stream = AssetRole.Create("stream");
     private static readonly NodeRef Episode = TestData.Ref("ep1");
+    private static readonly AssetRole TorrentRole = AssetRole.Create(PlaybackVocabulary.TorrentRole);
 
     private readonly DownloadPipeline downloads;
 
     private readonly FakeTimeProvider time = new();
+    private readonly FakeTorrentBackend torrent = new() { Content = Enumerable.Range(0, 10).Select(value => (byte)value).ToArray() };
     private readonly FakePluginGateway gateway = new();
     private readonly FakeAssetFetcher fetcher;
     private readonly Dictionary<string, byte[]> content = new(StringComparer.Ordinal);
@@ -373,12 +376,141 @@ public sealed class StreamProxyTests : IAsyncDisposable
         Assert.Equal(PropValue.FromText("720p"), seen!.Single().Value);
     }
 
+    /// <summary>A torrent a plugin hands over is added, its largest file is prepared, and the part that has arrived is served as a range.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task ATorrentIsAddedAndItsDownloadedStartIsServed()
+    {
+        this.ServesTorrent();
+        this.torrent.Downloaded = 4;
+
+        StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
+        ServedPart part = await this.ServeAsync(link.Path, new ByteRange(0, 4)).ConfigureAwait(true);
+
+        Assert.Equal([0, 1, 2, 3], part.Bytes);
+        Assert.Equal(0, part.RangeStart);
+        Assert.Equal(10, part.Total);
+        Assert.Equal([1], this.torrent.Prepared);
+        Assert.Equal([9, 9], this.torrent.Added.Single().File.ToArray());
+    }
+
+    /// <summary>A magnet link on the asset is passed to the backend instead of a file.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AMagnetLinkIsPassedToTheBackend()
+    {
+        this.gateway.OnResolve = (_, _) => Outcome.Success<IReadOnlyList<Asset>>(
+            [new Asset(PlaybackVocabulary.TorrentMime, new InlineDelivery(ReadOnlyMemory<byte>.Empty), null, [new Prop(PlaybackVocabulary.TorrentMagnet, PropValue.FromUrl(new Uri("magnet:?xt=urn:btih:abc")))])]);
+
+        Outcome<StreamLink> opened = await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true);
+
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        Assert.StartsWith("magnet:", this.torrent.Added.Single().Magnet, StringComparison.Ordinal);
+    }
+
+    /// <summary>With no backend connected a torrent cannot be opened, and the failure says the capability is unsupported.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task ATorrentIsUnsupportedWithoutABackend()
+    {
+        this.ServesTorrent();
+        this.torrent.Connected = false;
+
+        Outcome<StreamLink> opened = await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true);
+
+        Assert.Equal(ErrorCode.Unsupported, opened.Error?.Code);
+        Assert.Empty(this.torrent.Added);
+    }
+
+    /// <summary>A magnet whose file list never arrives is reported as unavailable instead of waiting forever.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AMagnetWithoutMetadataGivesUp()
+    {
+        this.ServesTorrent();
+        this.torrent.MetadataReady = false;
+
+        Task<Outcome<StreamLink>> opening = this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct);
+        await this.AdvanceUntilAsync(opening).ConfigureAwait(true);
+
+        Assert.Equal(ErrorCode.Unavailable, (await opening.ConfigureAwait(true)).Error?.Code);
+    }
+
+    /// <summary>A read of bytes that have not arrived waits for them and then serves the real bytes, never the zeros of the pre-allocated file.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AReadWaitsForBytesThatHaveNotArrived()
+    {
+        this.ServesTorrent();
+        this.torrent.Downloaded = 4;
+        StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
+
+        Task<ServedPart> reading = this.ServeAsync(link.Path, new ByteRange(4, 3));
+        for (int tick = 0; tick < 5; tick++)
+        {
+            this.time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(5, Ct).ConfigureAwait(true);
+        }
+
+        Assert.False(reading.IsCompleted);
+        this.torrent.Downloaded = 10;
+        await this.AdvanceUntilAsync(reading).ConfigureAwait(true);
+
+        Assert.Equal([4, 5, 6], (await reading.ConfigureAwait(true)).Bytes);
+    }
+
+    /// <summary>The backend creates the file only when the first pieces arrive, so a player that asks at once waits for it instead of being told it is missing.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task TheFileIsWaitedForWhileTheBackendHasNotCreatedItYet()
+    {
+        this.ServesTorrent();
+        this.torrent.Downloaded = 10;
+        this.torrent.MissingOpens = 3;
+        StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
+
+        Task<ServedPart> reading = this.ServeAsync(link.Path, new ByteRange(0, 3));
+        await this.AdvanceUntilAsync(reading).ConfigureAwait(true);
+
+        Assert.Equal([0, 1, 2], (await reading.ConfigureAwait(true)).Bytes);
+    }
+
+    /// <summary>A file that never appears is reported as not found after the wait, so a wrong folder mapping is not hidden.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AFileThatNeverAppearsIsNotFoundAfterTheWait()
+    {
+        this.ServesTorrent();
+        this.torrent.MissingOpens = int.MaxValue;
+        StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
+
+        Task<Outcome<StreamResponse>> serving = this.proxy.ServeAsync(new StreamRequest(link.Path, null), Ct);
+        await this.AdvanceUntilAsync(serving).ConfigureAwait(true);
+
+        Assert.Equal(ErrorCode.NotFound, (await serving.ConfigureAwait(true)).Error?.Code);
+    }
+
+    /// <summary>A read that would wait too long fails so the player can seek elsewhere.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AReadThatWaitsTooLongFails()
+    {
+        this.ServesTorrent();
+        this.torrent.Downloaded = 4;
+        StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
+
+        Task<ServedPart> reading = this.ServeAsync(link.Path, new ByteRange(6, 2));
+        await this.AdvanceUntilAsync(reading).ConfigureAwait(true);
+
+        await Assert.ThrowsAsync<IOException>(() => reading).ConfigureAwait(true);
+    }
+
     /// <summary>Releases the download pipeline the proxy was built with.</summary>
     /// <returns>A task that completes when it is released.</returns>
     public ValueTask DisposeAsync() => this.downloads.DisposeAsync();
 
     private StreamProxy Proxy(StreamProxyOptions options) =>
-        new(this.assets, this.policies, this.fetcher, this.cache, this.downloads, this.executor, options, this.time);
+        new(this.assets, this.policies, this.fetcher, this.cache, this.downloads, new TorrentPipeline(this.torrent, new FakeTorrentCredentials(), this.fetcher, this.policies, TorrentOptions.Default, this.time), this.executor, options, this.time);
 
     private Outcome<AssetPayload> Serve(RemoteDelivery delivery)
     {
@@ -390,6 +522,20 @@ public sealed class StreamProxyTests : IAsyncDisposable
         return this.content.TryGetValue(delivery.Url.AbsoluteUri, out byte[]? bytes)
             ? Outcome.Success(new AssetPayload("application/octet-stream", bytes, this.time.GetUtcNow()))
             : Outcome.Failure<AssetPayload>(ErrorCode.NotFound, "no such thing");
+    }
+
+    private void ServesTorrent() =>
+        this.gateway.OnResolve = (_, _) => Outcome.Success<IReadOnlyList<Asset>>(
+            [new Asset(PlaybackVocabulary.TorrentMime, new InlineDelivery(new byte[] { 9, 9 }), 2, [])]);
+
+    /// <summary>Moves the clock on until a task that waits on it has finished.</summary>
+    private async Task AdvanceUntilAsync(Task waiting)
+    {
+        for (int tick = 0; tick < 400 && !waiting.IsCompleted; tick++)
+        {
+            this.time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(5, Ct).ConfigureAwait(true);
+        }
     }
 
     private void ServesRemote(string url, string mime, IReadOnlyList<HttpHeader> headers) =>

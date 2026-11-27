@@ -31,6 +31,7 @@ namespace EMMA.Native.Requests;
 [JsonSerializable(typeof(LibraryNameCall))]
 [JsonSerializable(typeof(RetentionCall))]
 [JsonSerializable(typeof(AppSettingsCall))]
+[JsonSerializable(typeof(TorrentCredentialsCall))]
 [JsonSerializable(typeof(DownloadEnqueueCall))]
 [JsonSerializable(typeof(DownloadIdCall))]
 [JsonSerializable(typeof(DownloadListCall))]
