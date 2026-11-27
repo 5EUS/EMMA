@@ -8,6 +8,7 @@ public sealed class FakeTorrentBackend : ITorrentBackendPort
 {
     private readonly List<TorrentSource> added = [];
     private readonly List<int> prepared = [];
+    private readonly List<(string Hash, bool DeleteFiles)> removed = [];
     private ReadOnlyMemory<byte> content;
     private byte[] disk = [];
     private long downloaded;
@@ -51,6 +52,16 @@ public sealed class FakeTorrentBackend : ITorrentBackendPort
 
     /// <summary>Gets the files that were prepared for streaming.</summary>
     public IReadOnlyList<int> Prepared => this.prepared;
+
+    /// <summary>Gets the hashes that were removed, with whether their files went too.</summary>
+    public IReadOnlyList<(string Hash, bool DeleteFiles)> Removed => this.removed;
+
+    /// <inheritdoc/>
+    public Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken)
+    {
+        this.removed.Add((hash, deleteFiles));
+        return Task.FromResult(Outcome.Success(true));
+    }
 
     /// <inheritdoc/>
     public Task<bool> IsConnectedAsync(CancellationToken cancellationToken) => Task.FromResult(this.Connected);

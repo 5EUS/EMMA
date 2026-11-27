@@ -98,6 +98,13 @@ public sealed class TorrentPipeline(
             : Outcome.Failure<TorrentInfo>(source.Error);
     }
 
+    /// <summary>Removes a torrent from the backend.</summary>
+    /// <param name="hash">The info hash.</param>
+    /// <param name="deleteFiles">Whether its downloaded files go too.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>Nothing, or why the backend refused.</returns>
+    public Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken) => backend.RemoveAsync(hash, deleteFiles, cancellationToken);
+
     /// <summary>Reads a torrent's state.</summary>
     /// <param name="hash">The info hash.</param>
     /// <param name="cancellationToken">Cancels the call.</param>

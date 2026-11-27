@@ -231,6 +231,17 @@ public sealed class QBittorrentBackend : ITorrentBackendPort, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken)
+    {
+        // qBittorrent answers success for a hash it does not know, so there is no not-found case to tolerate.
+        Outcome<string> removed = await this.PostAsync(
+            "api/v2/torrents/delete",
+            [("hashes", hash), ("deleteFiles", deleteFiles ? "true" : "false")],
+            cancellationToken).ConfigureAwait(false);
+        return removed.IsSuccess ? Outcome.Success(true) : Outcome.Failure<bool>(removed.Error);
+    }
+
+    /// <inheritdoc/>
     public async Task<Outcome<Stream>> OpenFileAsync(string hash, int fileIndex, CancellationToken cancellationToken)
     {
         Outcome<Layout> layout = await this.LayoutAsync(hash, fileIndex, cancellationToken).ConfigureAwait(false);

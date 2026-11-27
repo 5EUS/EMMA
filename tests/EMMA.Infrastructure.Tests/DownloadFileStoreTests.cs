@@ -36,6 +36,12 @@ public sealed class DownloadFileStoreTests : IDisposable
         Assert.Null(await new DownloadFileStore(Path.Combine(this.directory.FullName, "absent")).ReadAsync("abc123", TestContext.Current.CancellationToken));
     }
 
+    /// <summary>Deleting from a folder that does not exist yet is not an error.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public Task DeletingFromAnAbsentFolderIsIgnored() =>
+        new DownloadFileStore(Path.Combine(this.directory.FullName, "absent")).DeleteAsync(["aa"], TestContext.Current.CancellationToken);
+
     /// <summary>Deleting removes the named files and ignores names that are not there.</summary>
     /// <returns>A task that completes when the test has run.</returns>
     [Fact]

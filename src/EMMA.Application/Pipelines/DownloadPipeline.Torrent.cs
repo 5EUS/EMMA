@@ -11,6 +11,24 @@ public sealed partial class DownloadPipeline
     private static byte[] RecordOf(string hash) =>
         Encoding.UTF8.GetBytes($"{{\"hash\":\"{JsonEncodedText.Encode(hash)}\"}}");
 
+    private static string? HashOf(byte[] record)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(record);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("hash", out JsonElement hash)
+                && hash.ValueKind == JsonValueKind.String
+                    ? hash.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            // Not a torrent record: the bytes of an ordinary stored asset.
+            return null;
+        }
+    }
+
     /// <summary>
     /// Stores a torrent leaf: adds it to the backend and follows it until it is complete. Bytes that stop arriving put
     /// the job in <see cref="DownloadState.Stalled"/> (and back to running when they resume) instead of failing it.
@@ -21,8 +39,18 @@ public sealed partial class DownloadPipeline
         DownloadState shown = DownloadState.Running;
         long before = job.BytesDownloaded;
 
+        string file = FileNameOf(item.Node, item.Role);
+        bool recorded = false;
+
         async Task ReportAsync(TorrentInfo info, bool stalled, CancellationToken token)
         {
+            if (!recorded)
+            {
+                // Written as soon as the hash is known, so cancelling or deleting can tell the backend which torrent to drop.
+                await this.WriteRecordAsync(file, info.Hash, token).ConfigureAwait(false);
+                recorded = true;
+            }
+
             long bytes = before + (long)(info.Progress * info.Files.Sum(file => file.Size));
             DownloadState next = stalled ? DownloadState.Stalled : DownloadState.Running;
             DownloadJob changed = job with { State = next, BytesDownloaded = bytes, UpdatedAt = time.GetUtcNow() };
@@ -46,20 +74,37 @@ public sealed partial class DownloadPipeline
             return await this.FailedItemAsync(item, done.Error.Message, cancellationToken).ConfigureAwait(false);
         }
 
-        string file = FileNameOf(item.Node, item.Role);
-        byte[] record = RecordOf(done.Value.Hash);
         try
         {
-            await files.WriteAsync(file, record, cancellationToken).ConfigureAwait(false);
+            await this.WriteRecordAsync(file, done.Value.Hash, cancellationToken).ConfigureAwait(false);
         }
         catch (IOException exception)
         {
             return await this.FailedItemAsync(item, $"The file could not be written: {exception.Message}", cancellationToken).ConfigureAwait(false);
         }
 
-        // Known gap: deleting the download removes this record but leaves the torrent and its files in the backend.
         DownloadItem stored = Stored(item, file, PlaybackVocabulary.TorrentDownloadMime, done.Value.Files.Sum(candidate => candidate.Size));
         await jobs.UpdateItemAsync(stored, cancellationToken).ConfigureAwait(false);
         return stored;
+    }
+
+    private Task WriteRecordAsync(string file, string hash, CancellationToken cancellationToken) =>
+        files.WriteAsync(file, RecordOf(hash), cancellationToken);
+
+    /// <summary>Names the record files of a job's leaves that are not stored: torrents that were started but not finished.</summary>
+    private async Task<IReadOnlyList<string>> PartialTorrentFilesAsync(Guid id, CancellationToken cancellationToken) =>
+        [.. (await jobs.ListItemsAsync(id, cancellationToken).ConfigureAwait(false)).Where(item => !item.IsStored).Select(item => FileNameOf(item.Node, item.Role)).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>Removes from the backend, with their files, the torrents the named files record. Files of anything else are ignored, and a backend that cannot be reached does not stop the caller.</summary>
+    private async Task ForgetTorrentsAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        foreach (string name in names)
+        {
+            byte[]? bytes = await files.ReadAsync(name, cancellationToken).ConfigureAwait(false);
+            if (bytes is not null && HashOf(bytes) is { } hash)
+            {
+                _ = await torrents.RemoveAsync(hash, deleteFiles: true, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 }

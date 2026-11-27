@@ -26,5 +26,8 @@ public sealed class NoTorrentBackend : ITorrentBackendPort
     /// <inheritdoc/>
     public Task<Outcome<Stream>> OpenFileAsync(string hash, int fileIndex, CancellationToken cancellationToken) => Refuse<Stream>();
 
+    /// <inheritdoc/>
+    public Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken) => Refuse<bool>();
+
     private static Task<Outcome<T>> Refuse<T>() => Task.FromResult(Outcome.Failure<T>(ErrorCode.Unsupported, Message));
 }

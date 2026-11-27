@@ -46,6 +46,19 @@ public sealed class QBittorrentBackendTests : IDisposable
         Assert.All(this.seen.Where(request => !request.RequestUri!.AbsolutePath.EndsWith("login", StringComparison.Ordinal)), request => Assert.Contains("SID=abc", request.Headers.GetValues("Cookie").Single(), StringComparison.Ordinal));
     }
 
+    /// <summary>Removing a torrent asks qBittorrent to delete it.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task ATorrentIsRemovedThroughTheDeleteEndpoint()
+    {
+        using QBittorrentBackend backend = this.Backend(new TorrentCredentials(new Uri("http://qbit/"), "admin", "pw", null, null, null));
+
+        Outcome<bool> removed = await backend.RemoveAsync(Hash, deleteFiles: true, Ct).ConfigureAwait(true);
+
+        Assert.True(removed.IsSuccess, removed.Error?.Message);
+        Assert.Contains(this.seen, request => request.RequestUri!.AbsolutePath.EndsWith("torrents/delete", StringComparison.Ordinal));
+    }
+
     /// <summary>A session the server refuses is replaced by signing in again.</summary>
     /// <returns>A task that completes when the test has run.</returns>
     [Fact]
@@ -231,6 +244,7 @@ public sealed class QBittorrentBackendTests : IDisposable
 
         return path switch
         {
+            _ when path.EndsWith("torrents/delete", StringComparison.Ordinal) => Text(string.Empty),
             _ when path.EndsWith("torrents/add", StringComparison.Ordinal) => Text(this.refuseAdds ? "Fails." : "Ok."),
 
             // A torrent that was refused as already there has no tag, so only the listing and the hash find it.

@@ -35,6 +35,10 @@ public sealed class TorrentBackendSelector(ITorrentCredentialsPort store, Func<T
         await (await this.CurrentAsync(cancellationToken).ConfigureAwait(false) ?? this.none).PrepareForStreamingAsync(hash, fileIndex, cancellationToken).ConfigureAwait(false);
 
     /// <inheritdoc/>
+    public async Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken) =>
+        await (await this.CurrentAsync(cancellationToken).ConfigureAwait(false) ?? this.none).RemoveAsync(hash, deleteFiles, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc/>
     public async Task<Outcome<long>> ContiguousBytesAsync(string hash, int fileIndex, long offset, CancellationToken cancellationToken) =>
         await (await this.CurrentAsync(cancellationToken).ConfigureAwait(false) ?? this.none).ContiguousBytesAsync(hash, fileIndex, offset, cancellationToken).ConfigureAwait(false);
 

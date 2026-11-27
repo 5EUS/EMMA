@@ -63,8 +63,15 @@ public sealed class DownloadFileStore(string root) : IDownloadFilePort
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // File.Delete does nothing for a file that does not exist.
-            File.Delete(this.PathOf(name));
+            // File.Delete does nothing for a file that does not exist, but throws when the folder itself is missing.
+            try
+            {
+                File.Delete(this.PathOf(name));
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // Nothing has been stored yet, so there is nothing to delete.
+            }
         }
 
         return Task.CompletedTask;

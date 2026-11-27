@@ -46,4 +46,11 @@ public interface ITorrentBackendPort
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>A stream to read from, or why the file is not reachable.</returns>
     Task<Outcome<Stream>> OpenFileAsync(string hash, int fileIndex, CancellationToken cancellationToken);
+
+    /// <summary>Removes a torrent from the backend, so it stops downloading and seeding.</summary>
+    /// <param name="hash">The info hash.</param>
+    /// <param name="deleteFiles">Whether the downloaded files are deleted too.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>Nothing, or why the request failed. A torrent the backend does not have is not a failure.</returns>
+    Task<Outcome<bool>> RemoveAsync(string hash, bool deleteFiles, CancellationToken cancellationToken);
 }

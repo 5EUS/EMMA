@@ -159,6 +159,12 @@ public sealed partial class DownloadPipeline(
         if (cancelled.IsSuccess)
         {
             this.Interrupt(id);
+            await this.AwaitRunnerAsync(id).ConfigureAwait(false);
+
+            // A cancelled torrent stops in the backend and its partial files go; what finished is kept.
+            IReadOnlyList<string> partial = await this.PartialTorrentFilesAsync(id, cancellationToken).ConfigureAwait(false);
+            await this.ForgetTorrentsAsync(partial, cancellationToken).ConfigureAwait(false);
+            await files.DeleteAsync([.. partial], cancellationToken).ConfigureAwait(false);
         }
 
         return cancelled;
@@ -178,8 +184,13 @@ public sealed partial class DownloadPipeline(
         this.Interrupt(id);
         await this.AwaitRunnerAsync(id).ConfigureAwait(false);
         IReadOnlyList<string> exclusive = await jobs.ListExclusiveFilesAsync(id, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<string> partial = await this.PartialTorrentFilesAsync(id, cancellationToken).ConfigureAwait(false);
+        string[] names = [.. exclusive, .. partial];
+
+        // Torrents this job alone downloaded are removed from the backend, with their files, before their records go.
+        await this.ForgetTorrentsAsync(names, cancellationToken).ConfigureAwait(false);
         bool existed = await jobs.DeleteAsync(id, cancellationToken).ConfigureAwait(false);
-        await files.DeleteAsync([.. exclusive], cancellationToken).ConfigureAwait(false);
+        await files.DeleteAsync(names, cancellationToken).ConfigureAwait(false);
         return existed;
     }
 

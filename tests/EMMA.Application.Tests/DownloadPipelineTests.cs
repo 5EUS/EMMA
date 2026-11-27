@@ -474,6 +474,38 @@ public sealed class DownloadPipelineTests : IAsyncDisposable
         await work.ConfigureAwait(true);
     }
 
+    /// <summary>Cancelling or deleting a torrent download removes the torrent, with its partial files, from the backend.</summary>
+    /// <param name="delete">Whether to delete the job instead of cancelling it.</param>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelAndDeleteRemoveTheTorrentFromTheBackend(bool delete)
+    {
+        this.torrent.Content = new byte[10];
+        this.torrent.Downloaded = 2;
+        DownloadJob queued = await this.EnqueueAsync("t1", "page").ConfigureAwait(true);
+        Task work = this.downloads.RunUntilIdleAsync(CancellationToken.None);
+        await this.AdvanceUntilAsync(queued.Id, state => state == DownloadState.Stalled).ConfigureAwait(true);
+
+        if (delete)
+        {
+            await this.downloads.DeleteAsync(queued.Id, CancellationToken.None).ConfigureAwait(true);
+        }
+        else
+        {
+            await this.downloads.CancelAsync(queued.Id, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        for (int tick = 0; tick < 100 && !work.IsCompleted; tick++)
+        {
+            this.time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        Assert.Equal(("abc123", true), Assert.Single(this.torrent.Removed));
+    }
+
     private async Task<DownloadState> AdvanceUntilAsync(Guid id, Func<DownloadState, bool> done)
     {
         using CancellationTokenSource limit = new(TimeSpan.FromSeconds(10), TimeProvider.System);
