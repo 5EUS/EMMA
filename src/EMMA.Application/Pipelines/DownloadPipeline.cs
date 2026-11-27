@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 using EMMA.Application.Ports;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 
 namespace EMMA.Application.Pipelines;
@@ -22,6 +23,7 @@ namespace EMMA.Application.Pipelines;
 /// <param name="assets">Resolves and fetches each leaf.</param>
 /// <param name="nodes">Remembers the nodes the host has served; a job can only start from one of them.</param>
 /// <param name="settings">Where the parallel-downloads limit is kept.</param>
+/// <param name="torrents">Downloads a leaf whose asset is a torrent, which the torrent backend fetches and this pipeline tracks.</param>
 /// <param name="time">The time source that stamps each change.</param>
 public sealed partial class DownloadPipeline(
     IDownloadPort jobs,
@@ -30,6 +32,7 @@ public sealed partial class DownloadPipeline(
     AssetPipeline assets,
     INodeStorePort nodes,
     IAppSettingsPort settings,
+    TorrentPipeline torrents,
     TimeProvider time) : IAsyncDisposable
 {
     /// <summary>The most jobs that may run at once.</summary>
@@ -112,7 +115,7 @@ public sealed partial class DownloadPipeline(
         Outcome<DownloadJob> paused = await this.ChangeAsync(
             id,
             "paused",
-            job => job.State is DownloadState.Queued or DownloadState.Running ? Stamp(job, DownloadState.Paused, time.GetUtcNow()) : null,
+            job => job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Stalled ? Stamp(job, DownloadState.Paused, time.GetUtcNow()) : null,
             cancellationToken).ConfigureAwait(false);
         if (paused.IsSuccess)
         {
@@ -149,7 +152,7 @@ public sealed partial class DownloadPipeline(
         Outcome<DownloadJob> cancelled = await this.ChangeAsync(
             id,
             "cancelled",
-            job => job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Paused
+            job => job.State is DownloadState.Queued or DownloadState.Running or DownloadState.Stalled or DownloadState.Paused
                 ? Stamp(job, DownloadState.Canceled, time.GetUtcNow()) with { CompletedAt = time.GetUtcNow() }
                 : null,
             cancellationToken).ConfigureAwait(false);
@@ -285,6 +288,7 @@ public sealed partial class DownloadPipeline(
     {
         DownloadState.Queued => "queued",
         DownloadState.Running => "running",
+        DownloadState.Stalled => "stalled",
         DownloadState.Paused => "paused",
         DownloadState.Completed => "completed",
         DownloadState.Failed => "failed",

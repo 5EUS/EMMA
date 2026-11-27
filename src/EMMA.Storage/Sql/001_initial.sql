@@ -109,7 +109,7 @@ CREATE TABLE download_jobs (
     local_id         TEXT    NOT NULL,
     role             TEXT    NOT NULL,
     hint             TEXT,
-    state            INTEGER NOT NULL CHECK (state BETWEEN 0 AND 5),
+    state            INTEGER NOT NULL CHECK (state BETWEEN 0 AND 6),
     items_completed  INTEGER NOT NULL CHECK (items_completed >= 0),
     items_total      INTEGER NOT NULL CHECK (items_total >= 0),
     bytes_downloaded INTEGER NOT NULL CHECK (bytes_downloaded >= 0),

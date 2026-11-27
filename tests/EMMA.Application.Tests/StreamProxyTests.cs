@@ -50,7 +50,7 @@ public sealed class StreamProxyTests : IAsyncDisposable
         this.cache = new BoundedAssetCache(new AssetCacheOptions(8 * 1024 * 1024, 0, "unused", TimeSpan.FromDays(1)), this.time);
         this.assets = new AssetPipeline(this.gateway, this.policies, nodes, this.fetcher, this.cache, new BoundedResolutionCache(64, this.time), this.executor, new AssetPipelineOptions(8 * 1024 * 1024), this.time);
         CatalogPipeline catalog = new(this.gateway, nodes, new InMemoryNodeListingStore(), this.executor, this.time);
-        this.downloads = new DownloadPipeline(new FakeDownloadStore(), new FakeDownloadFiles(), catalog, this.assets, nodes, new FakeAppSettings(), this.time);
+        this.downloads = new DownloadPipeline(new FakeDownloadStore(), new FakeDownloadFiles(), catalog, this.assets, nodes, new FakeAppSettings(), new TorrentPipeline(this.torrent, new FakeTorrentCredentials(), this.fetcher, this.policies, TorrentOptions.Default, this.time), this.time);
         this.proxy = this.Proxy(new StreamProxyOptions { MaxSessions = 2, ProxiedChunkBytes = 1000 });
     }
 
@@ -490,17 +490,28 @@ public sealed class StreamProxyTests : IAsyncDisposable
         Assert.Equal(ErrorCode.NotFound, (await serving.ConfigureAwait(true)).Error?.Code);
     }
 
-    /// <summary>A read that would wait too long fails so the player can seek elsewhere.</summary>
+    /// <summary>A stall of minutes keeps the read buffering instead of failing it; only a very long one fails, so the player can seek elsewhere.</summary>
     /// <returns>A task that completes when the test has run.</returns>
     [Fact]
-    public async Task AReadThatWaitsTooLongFails()
+    public async Task AStalledReadBuffersForAWhileThenFails()
     {
         this.ServesTorrent();
         this.torrent.Downloaded = 4;
         StreamLink link = (await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true)).Value;
 
         Task<ServedPart> reading = this.ServeAsync(link.Path, new ByteRange(6, 2));
-        await this.AdvanceUntilAsync(reading).ConfigureAwait(true);
+        for (int tick = 0; tick < 9; tick++)
+        {
+            this.time.Advance(TimeSpan.FromSeconds(30));
+            await Task.Delay(5, Ct).ConfigureAwait(true);
+        }
+
+        Assert.False(reading.IsCompleted);
+        for (int tick = 0; tick < 20 && !reading.IsCompleted; tick++)
+        {
+            this.time.Advance(TimeSpan.FromSeconds(30));
+            await Task.Delay(5, Ct).ConfigureAwait(true);
+        }
 
         await Assert.ThrowsAsync<IOException>(() => reading).ConfigureAwait(true);
     }

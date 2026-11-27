@@ -1,3 +1,4 @@
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 
 namespace EMMA.Application.Pipelines;
@@ -130,11 +131,11 @@ public sealed partial class DownloadPipeline
     private async Task RecoverAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = time.GetUtcNow();
-        foreach (DownloadJob job in await jobs.ListAsync([DownloadState.Running], int.MaxValue, cancellationToken).ConfigureAwait(false))
+        foreach (DownloadJob job in await jobs.ListAsync([DownloadState.Running, DownloadState.Stalled], int.MaxValue, cancellationToken).ConfigureAwait(false))
         {
             if (!this.IsRunning(job.Id))
             {
-                await jobs.TryTransitionAsync(Stamp(job, DownloadState.Queued, now), DownloadState.Running, cancellationToken).ConfigureAwait(false);
+                await jobs.TryTransitionAsync(Stamp(job, DownloadState.Queued, now), job.State, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -271,6 +272,11 @@ public sealed partial class DownloadPipeline
 
         // A leaf has one stored asset: the first the plugin offers, which the hint steers. The rest are alternatives.
         Asset asset = resolved.Value[0];
+        if (TorrentPipeline.IsTorrent(item.Role, asset))
+        {
+            return await this.DownloadTorrentAsync(job, item, asset, cancellationToken).ConfigureAwait(false);
+        }
+
         Outcome<AssetPayload> payload = await assets.GetPayloadAsync(item.Node, item.Role, asset, cancellationToken).ConfigureAwait(false);
         if (!payload.IsSuccess)
         {

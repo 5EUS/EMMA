@@ -499,8 +499,10 @@ asks the host for its parts (`GET /v1/stream/{session}/{part}` over HTTP, a loop
   it, waits for a magnet's file list, picks the largest file, asks the backend to fetch it first and in order
   (sequential, first and last piece first, other files skipped), and serves it as a part-0 file. Reads come from the file
   on the host's disk while the backend is still writing it: a read waits until the pieces under it have arrived and
-  never serves the zeros of a pre-allocated file, and one that would wait longer than 30 seconds fails so the player can
-  seek elsewhere. The size is the final size, so players seek freely inside what has been downloaded. With no backend
+  never serves the zeros of a pre-allocated file, and a stall is waited out as buffering (a read gives up only after 10 minutes, so the player can
+  seek elsewhere). A download job over a `torrent` leaf hands the torrent to the backend and follows it: bytes that stop
+  arriving for 15 seconds put the job in `stalled`, and it returns to `running` when they resume. The leaf keeps a small
+  `{"hash"}` record; the media stays in the backend's folder. The size is the final size, so players seek freely inside what has been downloaded. With no backend
   connected, opening fails with `unsupported`, which is how a client learns to hide the action (`torrents.status`
   says it up front). The backend must run on the same machine or share its disk (a folder mapping covers a different
   mount point); it does not serve bytes over its web API. The login is kept encrypted in the data directory's database

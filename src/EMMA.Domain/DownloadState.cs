@@ -20,4 +20,7 @@ public enum DownloadState
 
     /// <summary>Cancelled by the user.</summary>
     Canceled = 5,
+
+    /// <summary>Running, but the bytes have stopped arriving (a torrent with no peers); it carries on by itself when they resume.</summary>
+    Stalled = 6,
 }

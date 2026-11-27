@@ -93,8 +93,8 @@ public sealed partial class EmmaRuntime : IAsyncDisposable
         this.Library = new LibraryPipeline(this.LibraryStore, this.Nodes, this.Time);
         this.Refresh = new RefreshPipeline(this.Library, this.Nodes, this.Catalog, this.cache, this.resolutions);
         this.downloadFiles = new DownloadFileStore(Path.Combine(data, "downloads"));
-        this.Downloads = new DownloadPipeline(new SqliteDownloadStore(storageOptions), this.downloadFiles, this.Catalog, this.Assets, this.Nodes, appSettings, this.Time);
-        (this.Torrents, this.Streams, this.loopback) = CreateStreams(this, options, storageOptions, fetcher, executor);
+        (this.Torrents, this.Downloads) = CreateDownloads(this, options, storageOptions, fetcher, appSettings);
+        (this.Streams, this.loopback) = CreateStreams(this, options, fetcher, executor);
         this.Playback = new PlaybackPipeline(this.Catalog, this.Assets, this.Nodes, this.Torrents);
         this.AppSettings = new AppSettingsPipeline(appSettings, this.Time);
         this.PluginSettings = new PluginSettingsPipeline(this.Gateway, settings);
@@ -348,16 +348,21 @@ public sealed partial class EmmaRuntime : IAsyncDisposable
             runtime.Time);
     }
 
-    private static (TorrentPipeline Torrents, StreamProxy Proxy, LoopbackStreamServer Server) CreateStreams(
+    private static (TorrentPipeline Torrents, DownloadPipeline Downloads) CreateDownloads(EmmaRuntime runtime, EmmaRuntimeOptions options, StorageOptions storageOptions, IAssetFetcherPort fetcher, IAppSettingsPort appSettings)
+    {
+        TorrentPipeline torrents = CreateTorrents(runtime, options, storageOptions, fetcher);
+        DownloadPipeline downloads = new(new SqliteDownloadStore(storageOptions), runtime.downloadFiles, runtime.Catalog, runtime.Assets, runtime.Nodes, appSettings, torrents, runtime.Time);
+        return (torrents, downloads);
+    }
+
+    private static (StreamProxy Proxy, LoopbackStreamServer Server) CreateStreams(
         EmmaRuntime runtime,
         EmmaRuntimeOptions options,
-        StorageOptions storageOptions,
         IAssetFetcherPort fetcher,
         PluginCallExecutor executor)
     {
-        TorrentPipeline torrents = CreateTorrents(runtime, options, storageOptions, fetcher);
-        StreamProxy proxy = new(runtime.Assets, runtime.Policies, fetcher, runtime.cache, runtime.Downloads, torrents, executor, options.StreamProxy ?? StreamProxyOptions.Default, runtime.Time);
-        return (torrents, proxy, new LoopbackStreamServer(proxy));
+        StreamProxy proxy = new(runtime.Assets, runtime.Policies, fetcher, runtime.cache, runtime.Downloads, runtime.Torrents, executor, options.StreamProxy ?? StreamProxyOptions.Default, runtime.Time);
+        return (proxy, new LoopbackStreamServer(proxy));
     }
 
     private static (IAssetFetcherPort Fetcher, HttpClient? Http) CreateFetcher(IAssetFetcherPort? custom, TimeProvider time)

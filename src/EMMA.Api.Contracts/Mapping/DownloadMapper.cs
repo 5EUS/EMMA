@@ -58,7 +58,7 @@ public static class DownloadMapper
             {
                 return Outcome.Failure<IReadOnlyCollection<DownloadState>?>(
                     ErrorCode.InvalidArgument,
-                    "'state' must be queued, running, paused, completed, failed or canceled.");
+                    "'state' must be queued, running, stalled, paused, completed, failed or canceled.");
             }
 
             states.Add(state);

@@ -1,6 +1,7 @@
 using System.Text;
 
 using EMMA.Application.Pipelines;
+using EMMA.Application.Torrents;
 using EMMA.Domain;
 using EMMA.Infrastructure.Cache;
 using EMMA.Infrastructure.InMemory;
@@ -26,6 +27,7 @@ public sealed class DownloadPipelineTests : IAsyncDisposable
     private readonly FakeDownloadStore jobs = new();
     private readonly FakeDownloadFiles files = new();
     private readonly FakeAppSettings settings = new();
+    private readonly FakeTorrentBackend torrent = new();
     private readonly DownloadPipeline downloads;
     private readonly List<string> resolved = [];
     private readonly List<IReadOnlyList<Prop>> hints = [];
@@ -36,7 +38,8 @@ public sealed class DownloadPipelineTests : IAsyncDisposable
         PluginCallExecutor executor = new(new PluginCallOptions(1, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(30)), this.time);
         CatalogPipeline catalog = new(this.gateway, this.nodes, new InMemoryNodeListingStore(), executor, this.time);
         AssetPipeline assets = new(this.gateway, new FakePolicies(), this.nodes, new FakeAssetFetcher(this.time), new BoundedAssetCache(new AssetCacheOptions(1024 * 1024, 0, "unused", TimeSpan.FromDays(1)), this.time), new BoundedResolutionCache(64, this.time), executor, new AssetPipelineOptions(1024), this.time);
-        this.downloads = new DownloadPipeline(this.jobs, this.files, catalog, assets, this.nodes, this.settings, this.time);
+        TorrentPipeline torrentPipeline = new(this.torrent, new FakeTorrentCredentials(), new FakeAssetFetcher(this.time), new FakePolicies(), TorrentOptions.Default, this.time);
+        this.downloads = new DownloadPipeline(this.jobs, this.files, catalog, assets, this.nodes, this.settings, torrentPipeline, this.time);
 
         // series s1 -> chapters c1 (pages c1p1, c1p2) and c2 (page c2p1); a page's bytes are its id.
         this.gateway.OnChildren = (_, parent, _) => Outcome.Success(parent?.Value switch
@@ -52,6 +55,11 @@ public sealed class DownloadPipelineTests : IAsyncDisposable
             {
                 this.resolved.Add(request.Node.Value);
                 this.hints.Add(request.Hints);
+            }
+
+            if (string.Equals(request.Node.Value, "t1", StringComparison.Ordinal))
+            {
+                return Outcome.Success<IReadOnlyList<Asset>>([new Asset(PlaybackVocabulary.TorrentMime, new InlineDelivery(new byte[] { 1 }), null, [])]);
             }
 
             return Outcome.Success<IReadOnlyList<Asset>>([new Asset("image/png", new InlineDelivery(Encoding.UTF8.GetBytes(request.Node.Value)), null, [])]);
@@ -419,6 +427,67 @@ public sealed class DownloadPipelineTests : IAsyncDisposable
 
         Assert.Equal(ErrorCode.NotFound, (await this.downloads.GetAsync(done.Id, CancellationToken.None).ConfigureAwait(true)).Error?.Code);
         Assert.Equal(DownloadState.Queued, (await this.downloads.GetAsync(failed.Id, CancellationToken.None).ConfigureAwait(true)).Value.Job.State);
+    }
+
+    /// <summary>A torrent download is followed in the backend: it shows as stalled while no bytes arrive and completes when they do.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task ATorrentDownloadStallsWhileNothingArrivesThenCompletes()
+    {
+        this.torrent.Content = new byte[10];
+        this.torrent.Downloaded = 2;
+        DownloadJob queued = await this.EnqueueAsync("t1", "page").ConfigureAwait(true);
+        Task work = this.downloads.RunUntilIdleAsync(CancellationToken.None);
+
+        DownloadState seen = await this.AdvanceUntilAsync(queued.Id, state => state == DownloadState.Stalled).ConfigureAwait(true);
+        Assert.Equal(DownloadState.Stalled, seen);
+        Assert.False(work.IsCompleted);
+
+        this.torrent.Downloaded = 10;
+        await this.AdvanceUntilAsync(queued.Id, state => state == DownloadState.Completed).ConfigureAwait(true);
+        await work.ConfigureAwait(true);
+
+        DownloadDetail detail = (await this.downloads.GetAsync(queued.Id, CancellationToken.None).ConfigureAwait(true)).Value;
+        Assert.Equal(DownloadState.Completed, detail.Job.State);
+        Assert.Single(this.torrent.Added);
+        Assert.Equal(PlaybackVocabulary.TorrentDownloadMime, detail.Items.Single().Mime);
+    }
+
+    /// <summary>A torrent that keeps moving never counts as stalled.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task AMovingTorrentDoesNotStall()
+    {
+        this.torrent.Content = new byte[100];
+        DownloadJob queued = await this.EnqueueAsync("t1", "page").ConfigureAwait(true);
+        Task work = this.downloads.RunUntilIdleAsync(CancellationToken.None);
+
+        for (int step = 1; step <= 100; step++)
+        {
+            this.torrent.Downloaded = step;
+            this.time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1, CancellationToken.None).ConfigureAwait(true);
+            Assert.NotEqual(DownloadState.Stalled, (await this.downloads.GetAsync(queued.Id, CancellationToken.None).ConfigureAwait(true)).Value.Job.State);
+        }
+
+        await this.AdvanceUntilAsync(queued.Id, state => state == DownloadState.Completed).ConfigureAwait(true);
+        await work.ConfigureAwait(true);
+    }
+
+    private async Task<DownloadState> AdvanceUntilAsync(Guid id, Func<DownloadState, bool> done)
+    {
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(10), TimeProvider.System);
+        while (true)
+        {
+            DownloadState state = (await this.downloads.GetAsync(id, limit.Token).ConfigureAwait(false)).Value.Job.State;
+            if (done(state))
+            {
+                return state;
+            }
+
+            this.time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1, limit.Token).ConfigureAwait(false);
+        }
     }
 
     private Task KnowAsync(string id, string kind) =>

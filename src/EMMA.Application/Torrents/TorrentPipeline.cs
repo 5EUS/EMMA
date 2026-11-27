@@ -26,6 +26,14 @@ public sealed class TorrentPipeline(
     private const int MaxMagnetLength = 8192;
     private const int MaxFieldLength = 1024;
 
+    /// <summary>Tells whether an asset is a torrent: the role says so, or the file is a <c>.torrent</c>.</summary>
+    /// <param name="role">The role the asset was resolved in.</param>
+    /// <param name="asset">The asset.</param>
+    /// <returns><see langword="true"/> for a torrent.</returns>
+    public static bool IsTorrent(AssetRole role, Asset asset) =>
+        string.Equals(role.Value, PlaybackVocabulary.TorrentRole, StringComparison.Ordinal)
+        || string.Equals(asset.Mime, PlaybackVocabulary.TorrentMime, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Tells whether a backend is connected.</summary>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns><see langword="true"/> when torrents can be used.</returns>
@@ -142,6 +150,55 @@ public sealed class TorrentPipeline(
         return prepared.IsSuccess
             ? Outcome.Success(new TorrentDelivery(info.Hash, file.Index, file.Size))
             : Outcome.Failure<TorrentDelivery>(prepared.Error);
+    }
+
+    /// <summary>
+    /// Adds a torrent and follows it until every file is downloaded, telling the caller each time the backend is asked.
+    /// A torrent whose bytes stop arriving for <see cref="TorrentOptions.StallAfter"/> is reported as stalled, and is
+    /// waited for however long that lasts: it may get peers again. Only the caller's token or a backend problem ends it.
+    /// </summary>
+    /// <param name="plugin">The plugin that resolved the torrent.</param>
+    /// <param name="asset">An asset of the torrent role.</param>
+    /// <param name="report">Called with the torrent as the backend last reported it and whether it is stalled; cancelled with the download.</param>
+    /// <param name="cancellationToken">Cancels the wait; the torrent stays in the backend.</param>
+    /// <returns>The finished torrent, or why it cannot be finished.</returns>
+    public async Task<Outcome<TorrentInfo>> DownloadAsync(PluginId plugin, Asset asset, Func<TorrentInfo, bool, CancellationToken, Task> report, CancellationToken cancellationToken)
+    {
+        Outcome<TorrentInfo> added = await this.AddAsync(plugin, asset, cancellationToken).ConfigureAwait(false);
+        TorrentInfo? info = added.IsSuccess ? added.Value : null;
+        double best = -1;
+        DateTimeOffset moved = time.GetUtcNow();
+        while (info is not null)
+        {
+            if (info.Problem is not null)
+            {
+                return Outcome.Failure<TorrentInfo>(ErrorCode.Unavailable, info.Problem);
+            }
+
+            DateTimeOffset now = time.GetUtcNow();
+            if (info.Progress > best)
+            {
+                best = info.Progress;
+                moved = now;
+            }
+
+            await report(info, now - moved >= options.StallAfter, cancellationToken).ConfigureAwait(false);
+            if (info.MetadataReady && info.Progress >= 1)
+            {
+                return Outcome.Success(info);
+            }
+
+            await Task.Delay(options.PollInterval, time, cancellationToken).ConfigureAwait(false);
+            Outcome<TorrentInfo> polled = await backend.GetAsync(info.Hash, cancellationToken).ConfigureAwait(false);
+            if (!polled.IsSuccess)
+            {
+                return polled;
+            }
+
+            info = polled.Value;
+        }
+
+        return added;
     }
 
     /// <summary>Opens a torrent file for reading while it downloads.</summary>

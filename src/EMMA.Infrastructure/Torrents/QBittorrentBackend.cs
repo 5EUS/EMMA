@@ -119,7 +119,7 @@ public sealed class QBittorrentBackend : ITorrentBackendPort, IDisposable
         if (!files.IsSuccess || files.Value.Length == 0)
         {
             // A magnet has no file list until qBittorrent has fetched it; that is not a failure.
-            return Outcome.Success(new TorrentInfo(torrent.Hash, torrent.Name, MetadataReady: false, torrent.Progress, []));
+            return Outcome.Success(new TorrentInfo(torrent.Hash, torrent.Name, MetadataReady: false, torrent.Progress, [], ProblemOf(torrent)));
         }
 
         return Outcome.Success(new TorrentInfo(
@@ -127,7 +127,8 @@ public sealed class QBittorrentBackend : ITorrentBackendPort, IDisposable
             torrent.Name,
             MetadataReady: true,
             torrent.Progress,
-            [.. files.Value.Select(file => new TorrentFileInfo(file.Index, file.Name, file.Size, file.Progress))]));
+            [.. files.Value.Select(file => new TorrentFileInfo(file.Index, file.Name, file.Size, file.Progress))],
+            ProblemOf(torrent)));
     }
 
     /// <inheritdoc/>
@@ -285,6 +286,13 @@ public sealed class QBittorrentBackend : ITorrentBackendPort, IDisposable
     }
 
     /// <summary>The info hash of a magnet link when it is written as 40 hex digits, lower-cased.</summary>
+    private static string? ProblemOf(QBitTorrent torrent) => torrent.State switch
+    {
+        "error" => "qBittorrent reports an error for the torrent.",
+        "missingFiles" => "qBittorrent cannot find the torrent's files.",
+        _ => null,
+    };
+
     private static string? MagnetHash(string magnet)
     {
         const string Marker = "xt=urn:btih:";

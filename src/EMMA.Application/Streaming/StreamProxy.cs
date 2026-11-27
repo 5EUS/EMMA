@@ -58,7 +58,9 @@ public sealed partial class StreamProxy(
     {
         IReadOnlyList<Prop> hints = AssetHint.ToProps(hint);
         StreamTarget root;
-        if (index == 0 && await downloads.ReadStoredAsync(node, role, cancellationToken).ConfigureAwait(false) is { } stored)
+        if (index == 0
+            && await downloads.ReadStoredAsync(node, role, cancellationToken).ConfigureAwait(false) is { } stored
+            && !string.Equals(stored.Mime, PlaybackVocabulary.TorrentDownloadMime, StringComparison.Ordinal))
         {
             root = new StreamTarget(StreamPartKind.File, new InlineDelivery(stored.Payload), stored.Mime);
         }
@@ -76,7 +78,7 @@ public sealed partial class StreamProxy(
             }
 
             Asset chosen = resolved.Value[index];
-            if (IsTorrent(role, chosen))
+            if (TorrentPipeline.IsTorrent(role, chosen))
             {
                 // A torrent is not played from where it lives: the backend downloads it and the file is read as it grows.
                 Outcome<TorrentDelivery> prepared = await torrents.PrepareStreamAsync(node.Plugin, chosen, cancellationToken).ConfigureAwait(false);
@@ -86,6 +88,10 @@ public sealed partial class StreamProxy(
                 }
 
                 root = new StreamTarget(StreamPartKind.File, prepared.Value, TorrentFileMime);
+
+                // So the Downloads page shows the torrent and its progress, stalls included. A failure to queue the
+                // job must not stop the playback; the torrent is in the backend either way.
+                _ = await downloads.EnqueueAsync(node, role, hint, cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -146,10 +152,6 @@ public sealed partial class StreamProxy(
             ? await this.ServeManifestAsync(session, part, target, $"{request.PathBase}{segments[0]}{Slash}", cancellationToken).ConfigureAwait(false)
             : await this.ServeMediaAsync(session, part, target, request.Range, cancellationToken).ConfigureAwait(false);
     }
-
-    private static bool IsTorrent(AssetRole role, Asset asset) =>
-        string.Equals(role.Value, PlaybackVocabulary.TorrentRole, StringComparison.Ordinal)
-        || string.Equals(asset.Mime, PlaybackVocabulary.TorrentMime, StringComparison.OrdinalIgnoreCase);
 
     private static StreamTarget TargetOf(Asset asset) => new(
         IsManifest(asset) ? StreamPartKind.Manifest : StreamPartKind.File,

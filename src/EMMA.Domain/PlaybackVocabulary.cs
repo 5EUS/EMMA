@@ -68,6 +68,12 @@ public static class PlaybackVocabulary
     /// <summary>The media type of a <c>.torrent</c> file.</summary>
     public const string TorrentMime = "application/x-bittorrent";
 
+    /// <summary>
+    /// The media type of the small record a finished torrent download keeps: <c>{"hash":"..."}</c>, the info hash the
+    /// backend holds the files under. The media itself stays in the backend's own folder.
+    /// </summary>
+    public const string TorrentDownloadMime = "application/vnd.emma.torrent-download+json";
+
     /// <summary>Url: a magnet link, on an asset of the <see cref="TorrentRole"/> that has no file.</summary>
     public const string TorrentMagnet = "emma.torrent.magnet";
 
