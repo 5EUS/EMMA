@@ -46,6 +46,7 @@ public sealed class StreamProxyTests : IAsyncDisposable
         };
         this.executor = new PluginCallExecutor(new PluginCallOptions(1, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(30)), this.time);
         InMemoryNodeStore nodes = new();
+        nodes.UpsertAsync([new Node(Episode, NodeKind.Create("episode"), "Episode", null, null, [])], CancellationToken.None).GetAwaiter().GetResult();
         this.policies = new FakePolicies().Allow(TestData.Plugin, "cdn.example.com", "seg.example.com");
         this.cache = new BoundedAssetCache(new AssetCacheOptions(8 * 1024 * 1024, 0, "unused", TimeSpan.FromDays(1)), this.time);
         this.assets = new AssetPipeline(this.gateway, this.policies, nodes, this.fetcher, this.cache, new BoundedResolutionCache(64, this.time), this.executor, new AssetPipelineOptions(8 * 1024 * 1024), this.time);
@@ -392,6 +393,19 @@ public sealed class StreamProxyTests : IAsyncDisposable
         Assert.Equal(10, part.Total);
         Assert.Equal([1], this.torrent.Prepared);
         Assert.Equal([9, 9], this.torrent.Added.Single().File.ToArray());
+    }
+
+    /// <summary>Playing a torrent queues a download job for it, so the Downloads page shows it.</summary>
+    /// <returns>A task that completes when the test has run.</returns>
+    [Fact]
+    public async Task PlayingATorrentQueuesADownloadJob()
+    {
+        this.ServesTorrent();
+
+        await this.proxy.OpenAsync(Episode, TorrentRole, 0, null, Ct).ConfigureAwait(true);
+
+        DownloadJob job = Assert.Single(await this.downloads.ListAsync(null, 10, Ct).ConfigureAwait(true));
+        Assert.Equal(Episode, job.Node);
     }
 
     /// <summary>A magnet link on the asset is passed to the backend instead of a file.</summary>
